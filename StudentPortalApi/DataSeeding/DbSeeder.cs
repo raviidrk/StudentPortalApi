@@ -2,6 +2,7 @@
 using StudentPortalApi.Context;
 using StudentPortalApi.Model;
 using StudentPortalApi.PasswordEncrypter;
+using StudentPortalApi.TokenService;
 
 namespace StudentPortalApi.DataSeeding
 {
@@ -32,6 +33,19 @@ namespace StudentPortalApi.DataSeeding
             };
 
             await context.Users.AddAsync(superAdmin);
+            await context.SaveChangesAsync();
+
+            var refreshToken = JwtService.GenerateRefreshToken();
+
+            var token = new Token
+            {
+                UserId = superAdmin.Id, // make sure Id is generated
+                RefereshToken = refreshToken,
+                RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7),
+                Isrevoked = false
+            };
+
+            await context.RefreshToken.AddAsync(token);
             await context.SaveChangesAsync();
         }
     }

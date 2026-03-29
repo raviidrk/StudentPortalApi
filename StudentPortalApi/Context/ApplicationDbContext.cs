@@ -12,5 +12,7 @@ namespace StudentPortalApi.Context
 
      
         public DbSet<User> Users { get; set; }
+        public DbSet<Token> RefreshToken { get; set; }
+
     }
 }

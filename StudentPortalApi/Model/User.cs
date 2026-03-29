@@ -33,7 +33,7 @@ namespace StudentPortalApi.Model
         public DateTime? LoginTime { get; set; } = DateTime.UtcNow;
 
         public DateTime? LogoutTime { get; set; }
-        public string? RefreshToken { get; set; }
-        public DateTime? RefreshTokenExpiryTime { get; set; }
+        public ICollection<Token> Tokens { get; set; }
+
     }
 }

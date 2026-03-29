@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using StudentPortalApi.Context;
 using StudentPortalApi.DTO;
+using StudentPortalApi.Model;
 using StudentPortalApi.PasswordEncrypter;
 using StudentPortalApi.TokenService;
 using System.Security.Cryptography;
@@ -43,67 +44,121 @@ namespace StudentPortalApi.Controllers
 
             //  Update login time
             user.LoginTime = DateTime.UtcNow;
+
+            //  Generate tokens
+            var accessToken = _jwtService.GenerateToken(user);
+            var refreshToken = JwtService.GenerateRefreshToken();
+
+            // OPTIONAL: Revoke old tokens (recommended)
+            var existingTokens = await _context.RefreshToken
+                .Where(t => t.UserId == user.Id && !t.Isrevoked)
+                .ToListAsync();
+
+            foreach (var t in existingTokens)
+            {
+                t.Isrevoked = true;
+            }
+
+            //  Save new refresh token
+            var newToken = new Token
+            {
+                UserId = user.Id,
+                RefereshToken = refreshToken,
+                RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7),
+                Isrevoked = false
+            };
+
+            await _context.RefreshToken.AddAsync(newToken);
+
+            //  Save all changes 
             await _context.SaveChangesAsync();
 
-            var token = _jwtService.GenerateToken(user);
-            var refreshToken = GenerateRefreshToken();
-
-            user.RefreshToken = refreshToken;
-            user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7); // refresh token valid for 7 days
             return Ok(new
             {
-                AccessToken = token,
+                AccessToken = accessToken,
                 RefreshToken = refreshToken,
-                Role = user.Role.ToString()
+                Role = user.Role // no need ToString if already string
             });
         }
 
         [Authorize]
         [HttpPost("logout")]
-        public async Task<IActionResult> Logout()
+        public async Task<IActionResult> Logout([FromBody] TokenRequestDto request)
         {
-            var userId = User.FindFirst("UserId")?.Value;
+            if (string.IsNullOrEmpty(request.RefreshToken))
+                return BadRequest("Refresh token is required");
 
-            var user = await _context.Users.FindAsync(Guid.Parse(userId));
+            var storedToken = await _context.RefreshToken
+                .FirstOrDefaultAsync(t => t.RefereshToken == request.RefreshToken);
 
-            if (user == null)
-                return NotFound();
+            if (storedToken == null)
+                return NotFound("Token not found");
 
-            //  Update logout time
-            user.LogoutTime = DateTime.UtcNow;
+            if (storedToken.Isrevoked)
+                return BadRequest("Token already revoked");
+
+            //  Revoke token
+            storedToken.Isrevoked = true;
+
+            //  Optional: update logout time
+            var user = await _context.Users.FindAsync(storedToken.UserId);
+            if (user != null)
+            {
+                user.LogoutTime = DateTime.UtcNow;
+            }
 
             await _context.SaveChangesAsync();
 
             return Ok("Logged out successfully");
         }
 
-        public static string GenerateRefreshToken()
-        {
-            var randomBytes = new byte[64];
-            using var rng = RandomNumberGenerator.Create();
-            rng.GetBytes(randomBytes);
 
-            return Convert.ToBase64String(randomBytes);
-        }
 
         [HttpPost("refresh-token")]
         public async Task<IActionResult> RefreshToken(TokenRequestDto request)
         {
-            var user = await _context.Users
-                .FirstOrDefaultAsync(u => u.RefreshToken == request.RefreshToken);
+            if (string.IsNullOrEmpty(request.RefreshToken))
+                return BadRequest("Refresh token is required");
 
-            if (user == null)
+            //  Find token in Token table
+            var storedToken = await _context.RefreshToken
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.RefereshToken == request.RefreshToken);
+
+            if (storedToken == null)
                 return Unauthorized("Invalid refresh token");
 
-            if (user.RefreshTokenExpiryTime < DateTime.UtcNow)
+            if (storedToken.Isrevoked)
+                return Unauthorized("Token has been revoked");
+
+            if (storedToken.RefreshTokenExpiryTime < DateTime.UtcNow)
                 return Unauthorized("Refresh token expired");
 
-            // 🔄 Generate new access token
+            var user = storedToken.User;
+
+            //  Generate new tokens
             var newAccessToken = _jwtService.GenerateToken(user);
+            var newRefreshToken = JwtService.GenerateRefreshToken();
+
+            //  Revoke old refresh token (rotation)
+            storedToken.Isrevoked = true;
+
+            //  Save new refresh token
+            var newToken = new Token
+            {
+                UserId = user.Id,
+                RefereshToken = newRefreshToken,
+                RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(7),
+                Isrevoked = false
+            };
+
+            await _context.RefreshToken.AddAsync(newToken);
+            await _context.SaveChangesAsync();
 
             return Ok(new
             {
-                AccessToken = newAccessToken
+                AccessToken = newAccessToken,
+                RefreshToken = newRefreshToken
             });
         }
     }
