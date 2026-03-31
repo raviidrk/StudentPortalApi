@@ -91,8 +91,13 @@ namespace StudentPortalApi.Controllers
             user.FullName = dto.FullName;
             user.Role = dto.Role;
             user.PhoneNumber = dto.PhoneNumber;
-            user.FullName = dto.FullName;
-
+            user.UserName = dto.UserName;
+            if (!string.IsNullOrEmpty(dto.Password))
+            {
+                var (hash, salt) = PasswordHelper.CreatePassword(dto.Password);
+                user.PasswordHash = hash;
+                user.PasswordSalt = salt;
+            }
             user.UpdatedAt = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
